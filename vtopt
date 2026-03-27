@@ -1,0 +1,285 @@
+#!/usr/bin/env python3
+#============================================================================
+# File:     vtopt
+# Author:   Nils_Achermann
+# Version:  2.0
+# Date:     2026-03-26
+#
+# Description:
+#   Unified CLI for vivado-timing-optimizer.  Wraps all 26 tools behind a
+#   single command with subcommands for analysis, optimization, and
+#   diagnostics.
+#
+# Usage:
+#   ./vtopt build   myproject.xpr tag01 i_ch0 i_ch1
+#   ./vtopt analyze --graph /tmp/vtopt_netlist_graph.csv
+#   ./vtopt train   --file /tmp/vtopt_timing_training.csv
+#   ./vtopt status
+#
+# License:  MIT
+#============================================================================
+
+import argparse
+import os
+import subprocess
+import sys
+import shutil
+from pathlib import Path
+
+PROJECT_ROOT = Path(__file__).resolve().parent
+TCL_DIR = PROJECT_ROOT / "tcl"
+SRC_DIR = PROJECT_ROOT / "src"
+VIVADO = os.environ.get("VIVADO_BIN", shutil.which("vivado") or "vivado")
+
+
+def run_vivado(tcl_script, *extra_args, env_vars=None):
+    """Run a Vivado Tcl script in batch mode."""
+    cmd = [VIVADO, "-mode", "batch", "-source", str(TCL_DIR / tcl_script)]
+    if extra_args:
+        cmd += ["-tclargs"] + list(extra_args)
+    env = os.environ.copy()
+    if env_vars:
+        env.update(env_vars)
+    print(f"  vivado -source {tcl_script} {' '.join(extra_args)}")
+    return subprocess.run(cmd, env=env)
+
+
+def run_python(py_script, *extra_args):
+    """Run a Python tool script."""
+    cmd = [sys.executable, str(SRC_DIR / py_script)] + list(extra_args)
+    print(f"  python3 {py_script} {' '.join(extra_args)}")
+    return subprocess.run(cmd)
+
+
+# ---- Subcommands -----------------------------------------------------------
+
+def cmd_build(args):
+    """Run the full 14-stage optimization pipeline."""
+    env = {}
+    if args.skip_synth:
+        env["VTOPT_SKIP_SYNTH"] = "1"
+    if args.skip_analysis:
+        env["VTOPT_SKIP_ANALYSIS"] = "1"
+    if args.skip_postroute:
+        env["VTOPT_SKIP_POSTROUTE"] = "1"
+    if args.dry_run:
+        env["VTOPT_DRY_RUN"] = "1"
+    if args.jobs:
+        env["VTOPT_JOBS"] = str(args.jobs)
+    if args.max_surgery:
+        env["VTOPT_MAX_SURGERY"] = str(args.max_surgery)
+
+    extra = [args.xpr, args.tag] + (args.channels or [])
+    return run_vivado("build_optimized.tcl", *extra, env_vars=env)
+
+
+def cmd_analyze(args):
+    """Run graph analysis on exported netlist."""
+    extra = ["--csv", args.graph]
+    if args.out_json:
+        extra += ["--out-json", args.out_json]
+    if args.out_tcl:
+        extra += ["--out-tcl", args.out_tcl]
+    extra += ["--clock-period", str(args.period)]
+    return run_python("graph_analyzer.py", *extra)
+
+
+def cmd_replicate(args):
+    """Identify and generate cell replication commands."""
+    extra = ["--file", args.graph,
+             "--fanout-threshold", str(args.fanout_threshold),
+             "--out-tcl", args.out_tcl]
+    if args.out_json:
+        extra += ["--out-json", args.out_json]
+    return run_python("cell_replication.py", *extra)
+
+
+def cmd_train(args):
+    """Train ML timing model from routed path data."""
+    extra = ["--file", args.file]
+    if args.out_tcl:
+        extra += ["--out-tcl", args.out_tcl]
+    if args.out_json:
+        extra += ["--out-json", args.out_json]
+    if args.out_plot:
+        extra += ["--out-plot", args.out_plot]
+    if args.extended:
+        extra.append("--extended")
+    return run_python("timing_model.py", *extra)
+
+
+def cmd_force_directed(args):
+    """Run force-directed placement refinement."""
+    extra = ["--graph", args.graph,
+             "--placement", args.placement,
+             "--out-tcl", args.out_tcl,
+             "--iterations", str(args.iterations)]
+    return run_python("force_directed_refine.py", *extra)
+
+
+def cmd_eco(args):
+    """Run RapidWright ECO optimizer."""
+    extra = ["--dcp", args.dcp, "--action", args.action]
+    if args.out_tcl:
+        extra += ["--out-tcl", args.out_tcl]
+    if args.out:
+        extra += ["--out", args.out]
+    return run_python("eco_optimizer.py", *extra)
+
+
+def cmd_wns(args):
+    """Show WNS regression tracking."""
+    extra = ["--dir", args.dir]
+    if args.pattern:
+        extra += ["--pattern", args.pattern]
+    return run_python("wns_tracker.py", *extra)
+
+
+def cmd_surgery(args):
+    """Run critical path surgery in Vivado (post-route)."""
+    env = {}
+    if args.dry_run:
+        env["VTOPT_DRY_RUN"] = "1"
+    extra = [args.xpr]
+    return run_vivado("critical_path_surgery.tcl", *extra, env_vars=env)
+
+
+def cmd_status(args):
+    """Show project status: tools, dependencies, versions."""
+    print("vivado-timing-optimizer v2.0")
+    print(f"  Tcl scripts: {TCL_DIR}")
+    print(f"  Python tools: {SRC_DIR}")
+    print()
+
+    # Count tools
+    tcl_files = list(TCL_DIR.glob("*.tcl"))
+    py_files = list(SRC_DIR.glob("*.py"))
+    print(f"  Tcl tools:    {len(tcl_files)}")
+    print(f"  Python tools: {len(py_files)}")
+    print(f"  Total:        {len(tcl_files) + len(py_files)}")
+    print()
+
+    # Check Vivado
+    vivado_path = shutil.which("vivado")
+    if vivado_path:
+        print(f"  Vivado: {vivado_path}")
+    else:
+        print("  Vivado: NOT FOUND (set VIVADO_BIN or add to PATH)")
+
+    # Check Python dependencies
+    print()
+    deps = ["networkx", "sklearn", "numpy", "pandas", "scipy", "matplotlib"]
+    names = ["networkx", "scikit-learn", "numpy", "pandas", "scipy", "matplotlib"]
+    for mod, name in zip(deps, names):
+        try:
+            m = __import__(mod)
+            ver = getattr(m, "__version__", "?")
+            print(f"  {name:20s} {ver}")
+        except ImportError:
+            print(f"  {name:20s} MISSING  (pip install {name})")
+
+    # Check RapidWright
+    print()
+    try:
+        import rapidwright
+        print("  RapidWright:  installed")
+    except ImportError:
+        print("  RapidWright:  not installed (optional, for ECO stages 13-14)")
+
+    return None
+
+
+# ---- Main ------------------------------------------------------------------
+
+def main():
+    p = argparse.ArgumentParser(
+        prog="vtopt",
+        description="vivado-timing-optimizer v2.0 — Unified CLI",
+        epilog="Author: Nils Achermann | License: MIT",
+    )
+    sub = p.add_subparsers(dest="command", help="Available commands")
+
+    # build
+    b = sub.add_parser("build", help="Run full 14-stage optimization pipeline")
+    b.add_argument("xpr", help="Vivado project file (.xpr)")
+    b.add_argument("tag", help="Build tag (e.g. tag01)")
+    b.add_argument("channels", nargs="*", help="Channel instance names")
+    b.add_argument("--skip-synth", action="store_true")
+    b.add_argument("--skip-analysis", action="store_true")
+    b.add_argument("--skip-postroute", action="store_true")
+    b.add_argument("--dry-run", action="store_true", help="Report only, no changes")
+    b.add_argument("--jobs", type=int, help="Vivado parallel jobs")
+    b.add_argument("--max-surgery", type=int, default=20)
+    b.set_defaults(func=cmd_build)
+
+    # analyze
+    a = sub.add_parser("analyze", help="Run graph analysis on netlist CSV")
+    a.add_argument("--graph", required=True, help="Netlist graph CSV")
+    a.add_argument("--out-json", default="/tmp/vtopt_analysis.json")
+    a.add_argument("--out-tcl", default="/tmp/vtopt_micro_pblocks.tcl")
+    a.add_argument("--period", type=float, default=5.0)
+    a.add_argument("--lam", type=float, default=20.0, help="Timing sharpness lambda")
+    a.set_defaults(func=cmd_analyze)
+
+    # replicate
+    r = sub.add_parser("replicate", help="Identify cells for replication")
+    r.add_argument("--graph", required=True, help="Netlist graph CSV")
+    r.add_argument("--fanout-threshold", type=int, default=16)
+    r.add_argument("--out-tcl", default="/tmp/vtopt_replicate.tcl")
+    r.add_argument("--out-json", default="")
+    r.set_defaults(func=cmd_replicate)
+
+    # train
+    t = sub.add_parser("train", help="Train ML timing model")
+    t.add_argument("--file", required=True, help="Training data CSV")
+    t.add_argument("--out-tcl", default="tools/timing_model_lut.tcl")
+    t.add_argument("--out-json", default="/tmp/vtopt_timing_model.json")
+    t.add_argument("--out-plot", default="/tmp/vtopt_timing_scatter.png")
+    t.add_argument("--extended", action="store_true", help="Extended feature set")
+    t.set_defaults(func=cmd_train)
+
+    # force-directed
+    f = sub.add_parser("force-directed", help="Force-directed placement refinement")
+    f.add_argument("--graph", required=True, help="Netlist graph CSV")
+    f.add_argument("--placement", required=True, help="Placement CSV")
+    f.add_argument("--out-tcl", default="/tmp/vtopt_fd_constraints.tcl")
+    f.add_argument("--iterations", type=int, default=200)
+    f.set_defaults(func=cmd_force_directed)
+
+    # eco
+    e = sub.add_parser("eco", help="RapidWright ECO optimizer")
+    e.add_argument("--dcp", required=True, help="Input DCP file")
+    e.add_argument("--action", choices=["analyze", "fanout-split", "lut-combine"],
+                   default="analyze")
+    e.add_argument("--out-tcl", default="/tmp/vtopt_eco_commands.tcl")
+    e.add_argument("--out", default="", help="Output DCP file")
+    e.set_defaults(func=cmd_eco)
+
+    # wns
+    w = sub.add_parser("wns", help="WNS regression tracking")
+    w.add_argument("--dir", default="/tmp", help="Directory to scan for reports")
+    w.add_argument("--pattern", default="*timing*.rpt", help="Glob pattern for reports")
+    w.set_defaults(func=cmd_wns)
+
+    # surgery
+    s = sub.add_parser("surgery", help="Critical path surgery (post-route)")
+    s.add_argument("xpr", help="Vivado project file")
+    s.add_argument("--dry-run", action="store_true")
+    s.set_defaults(func=cmd_surgery)
+
+    # status
+    st = sub.add_parser("status", help="Show tool status and dependencies")
+    st.set_defaults(func=cmd_status)
+
+    args = p.parse_args()
+    if not args.command:
+        p.print_help()
+        sys.exit(0)
+
+    result = args.func(args)
+    if result and hasattr(result, "returncode") and result.returncode != 0:
+        sys.exit(result.returncode)
+
+
+if __name__ == "__main__":
+    main()

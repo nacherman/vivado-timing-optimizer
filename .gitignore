@@ -1,0 +1,113 @@
+# ============================================================================
+# vivado-timing-optimizer .gitignore
+# ============================================================================
+
+# ---- Vivado project artifacts -----------------------------------------------
+*.jou
+*.log
+*.str
+*.xpr
+*.xsa
+*.bit
+*.bin
+*.ltx
+*.mcs
+*.prm
+*.dcp
+*.wdb
+*.wcfg
+*.cache/
+*.hw/
+*.ip_user_files/
+*.sim/
+*.runs/
+*.gen/
+*.srcs/
+.Xil/
+runme.sh
+runme.bat
+hd_visual/
+vivado_pid*.str
+vivado_pid*.zip
+webtalk/
+usage_statistics_webtalk.*
+texput.log
+
+# ---- Checkpoints (golden DCP saved at runtime) ------------------------------
+checkpoints/*.dcp
+!checkpoints/.gitkeep
+
+# ---- RapidWright artifacts --------------------------------------------------
+rapidwright/data/
+rapidwright/*.jar
+*.class
+*.jfr
+hs_err_pid*.log
+
+# ---- Python ------------------------------------------------------------------
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+*.egg-info/
+dist/
+build/
+.eggs/
+*.egg
+.venv/
+venv/
+
+# ---- LaTeX (keep only final PDF, exclude source + intermediates) -------------
+docs/paper/*.tex
+docs/paper/*.aux
+docs/paper/*.bbl
+docs/paper/*.bcf
+docs/paper/*.blg
+docs/paper/*.fdb_latexmk
+docs/paper/*.fls
+docs/paper/*.lof
+docs/paper/*.lot
+docs/paper/*.out
+docs/paper/*.run.xml
+docs/paper/*.synctex.gz
+docs/paper/*.toc
+# Figure build artifacts (keep only .png and .pdf output)
+docs/paper/figures/*.tex
+docs/paper/figures/*.aux
+docs/paper/figures/*.log
+docs/paper/figures/*.py
+
+# ---- Downloaded research papers (copyrighted — do not distribute) -----------
+documentation/
+
+# ---- Agent / IDE state (not part of the project) ----------------------------
+.claude/
+.serena/
+.remember/
+.codemap/
+CLAUDE.md
+AGENT_STARTUP_PROMPT.md
+
+# ---- Internal agent reference docs ------------------------------------------
+docs/agent_refs/
+
+# ---- Logs directory (runtime only) ------------------------------------------
+logs/
+
+# ---- Empty tools dir ---------------------------------------------------------
+tools/
+
+# ---- Temporary files ---------------------------------------------------------
+/tmp/
+*.tmp
+*.bak
+*.swp
+*~
+
+# ---- Test cache ---------------------------------------------------------------
+.pytest_cache/
+
+# ---- OS artifacts ------------------------------------------------------------
+.DS_Store
+Thumbs.db
+desktop.ini
